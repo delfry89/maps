@@ -3,21 +3,24 @@ channels:
   - conda-forge
   - nodefaults
 dependencies:
-  - python=3.12
-  - cartopy
-  - xarray
-  - matplotlib
-  - cfgrib
+  - python=3.12.*
   - eccodes
-  - herbie-data
-  - scipy
+  - cfgrib
+  - jasper=4.2.*
+  - libjpeg-turbo
+  - cffi
+  - xarray
   - netcdf4
-  - geopandas
-  - pandas
+  - scipy
   - numpy
+  - pandas
+  - matplotlib
+  - cartopy
+  - geopandas
+  - folium
   - cdsapi
   - requests
-  - folium
   - pip
   - pip:
       - pillow
+      - herbie-data
