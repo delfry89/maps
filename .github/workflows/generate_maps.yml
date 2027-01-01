@@ -27,7 +27,14 @@ jobs:
           environment-file: environment.yml
           activate-environment: meteo
           auto-activate-base: false
+          channel-priority: strict
+          mamba-version: "*"
           use-mamba: true
+
+      - name: Verifica librerie GRIB (eccodes/jasper)
+        shell: bash -l {0}
+        run: |
+          python -c "import eccodes, cfgrib; from herbie import Herbie; print('OK eccodes/cfgrib/herbie')"
 
       - name: Configura CDS API per ERA5
         run: |
