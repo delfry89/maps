@@ -191,6 +191,7 @@
     <div class="nav-tabs">
         <button class="tab-btn active" onclick="openTab(event, 'ens')">1. Multi-Model Ensemble</button>
         <button class="tab-btn" onclick="openTab(event, 'det')">2. Multi-Model Deterministico</button>
+        <button class="tab-btn" onclick="openTab(event, 'neve')">2b. Neve Deterministico</button>
         <button class="tab-btn" onclick="openTab(event, 'agro')">3. Quadro Agro-Meteo (24h)</button>
         <button class="tab-btn" onclick="openTab(event, 'fito')">4. Rischio Fitosanitario</button>
         <button class="tab-btn" onclick="openTab(event, 'idrico')">5. Bilancio Idrico & VPD</button>
@@ -241,6 +242,30 @@
             <div class="map-info">
                 <h3>Multi-Model Deterministico Ad Alta Risoluzione</h3>
                 <p>Combinazione dei principali modelli deterministici: <strong>50% ECMWF IFS</strong>, <strong>25% GFS</strong> e <strong>25% ICON</strong>.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- SEZIONE 2B: NEVE DETERMINISTICO -->
+    <div id="neve" class="content-section">
+        <div class="map-wrapper">
+            <div class="controls-ensemble">
+                <button class="btn-nav" onclick="cambiaMappaNeve(-1)" title="Precedente">&lt;</button>
+                <div id="label-neve" class="label-display">Neve 01 - 24 ore</div>
+                <button class="btn-nav" onclick="cambiaMappaNeve(1)" title="Successiva">&gt;</button>
+            </div>
+
+            <img id="img-neve" src="mappa_neve_deterministico_24h.png" alt="Mappa Multi-Model Deterministico Neve">
+
+            <div class="quick-select">
+                <span class="dot active" onclick="impostaMappaNeve(0)">01-24h</span>
+                <span class="dot" onclick="impostaMappaNeve(1)">25-48h</span>
+                <span class="dot" onclick="impostaMappaNeve(2)">49-72h</span>
+            </div>
+
+            <div class="map-info">
+                <h3>Multi-Model Deterministico Neve (24h)</h3>
+                <p>Accumulo nevoso stimato (stima operativa 10:1) su finestre di 24 ore fino a 72h: <strong>50% ECMWF IFS</strong>, <strong>25% GFS</strong> e <strong>25% ICON</strong>.</p>
             </div>
         </div>
     </div>
@@ -408,6 +433,55 @@
         aggiornaMappaDeterministico();
     }
 
+    // 3b. Gestione Scorrimento Mappe Neve Deterministico (Tab 2b)
+    const mappeNeve = [
+        { src: 'mappa_neve_deterministico_24h.png', label: 'Neve 01 - 24 ore' },
+        { src: 'mappa_neve_deterministico_48h.png', label: 'Neve 25 - 48 ore' },
+        { src: 'mappa_neve_deterministico_72h.png', label: 'Neve 49 - 72 ore' }
+    ];
+
+    let indiceNeve = 0;
+
+    function aggiornaMappaNeve() {
+        const imgElement = document.getElementById('img-neve');
+        const labelElement = document.getElementById('label-neve');
+        const dots = document.querySelectorAll('#neve .dot');
+
+        imgElement.style.opacity = '0.3';
+
+        setTimeout(() => {
+            const timestamp = new Date().getTime();
+            imgElement.src = mappeNeve[indiceNeve].src + '?v=' + timestamp;
+            labelElement.innerText = mappeNeve[indiceNeve].label;
+            imgElement.style.opacity = '1';
+        }, 150);
+
+        dots.forEach((dot, idx) => {
+            if (idx === indiceNeve) {
+                dot.classList.add('active');
+            } else {
+                dot.classList.remove('active');
+            }
+        });
+    }
+
+    function cambiaMappaNeve(direzione) {
+        indiceNeve += direzione;
+
+        if (indiceNeve < 0) {
+            indiceNeve = mappeNeve.length - 1;
+        } else if (indiceNeve >= mappeNeve.length) {
+            indiceNeve = 0;
+        }
+
+        aggiornaMappaNeve();
+    }
+
+    function impostaMappaNeve(index) {
+        indiceNeve = index;
+        aggiornaMappaNeve();
+    }
+
     // Navigazione da tastiera generica basata sulla Tab attiva
     document.addEventListener('keydown', function(e) {
         const activeTab = document.querySelector('.content-section.active');
@@ -418,6 +492,9 @@
             } else if (activeTab.id === 'det') {
                 if (e.key === "ArrowLeft") cambiaMappaDeterministico(-1);
                 if (e.key === "ArrowRight") cambiaMappaDeterministico(1);
+            } else if (activeTab.id === 'neve') {
+                if (e.key === "ArrowLeft") cambiaMappaNeve(-1);
+                if (e.key === "ArrowRight") cambiaMappaNeve(1);
             }
         }
     });
