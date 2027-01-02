@@ -21,6 +21,12 @@ jobs:
           path: ~/.local/share/cartopy
           key: cartopy-shapes-v1
 
+      - name: Cache ICON-EU Grid
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: icon-eu-grid-0062-v1
+
       - name: Set up Conda Environment
         uses: conda-incubator/setup-miniconda@v3
         with:
@@ -43,6 +49,10 @@ jobs:
 
       - name: Run Weather Pipelines
         shell: bash -l {0}
+        env:
+          ICON_EU_GRID_DIR: .cache
+          # Se vuoi forzare un mirror raggiungibile dal runner:
+          # ICON_EU_GRID_URL: ${{ secrets.ICON_EU_GRID_URL }}
         run: |
           python 01_ensemble_intervallo.py
           python 02_deterministico_intervallo.py
