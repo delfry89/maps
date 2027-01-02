@@ -94,6 +94,7 @@
             transition: opacity 0.2s ease-in-out;
         }
 
+        /* STILI PER I CONTROLLI DI SCORRIMENTO MAPPE */
         .controls-ensemble {
             display: flex;
             align-items: center;
@@ -127,7 +128,7 @@
         .label-display {
             font-weight: bold;
             font-size: 1.05rem;
-            min-width: 220px;
+            min-width: 210px;
             background: #eef3f7;
             padding: 8px 16px;
             border-radius: 6px;
@@ -148,9 +149,15 @@
 
         .quick-select {
             display: flex;
+            justify-content: center;
+            gap: 8px;
+            margin-top: 15px;
+            flex-wrap: wrap;
+        }
+
+        .quick-select.scrollable {
             justify-content: flex-start;
             gap: 6px;
-            margin-top: 15px;
             overflow-x: auto;
             padding-bottom: 8px;
             scrollbar-width: thin;
@@ -158,8 +165,8 @@
 
         .dot {
             flex: 0 0 auto;
-            padding: 5px 11px;
-            font-size: 0.8rem;
+            padding: 6px 13px;
+            font-size: 0.82rem;
             border-radius: 15px;
             background: #e0e0e0;
             cursor: pointer;
@@ -242,7 +249,7 @@
 <div class="container">
     <header>
         <h1>Dashboard Meteo & Agro-Clima</h1>
-        <p>Previsioni Multi-Modello (00–72h ogni 3h), Monitoraggio Agro-Meteo, Difesa Fitosanitaria e Bilancio Idrico</p>
+        <p>Previsioni Multi-Modello, Monitoraggio Agro-Meteo, Difesa Fitosanitaria e Bilancio Idrico</p>
     </header>
 
     <div class="nav-tabs">
@@ -256,73 +263,70 @@
         <button class="tab-btn" onclick="openTab(event, 'clima')">6. Agro-Climatologia ERA5</button>
     </div>
 
-    <!-- SEZIONE 1: ENSEMBLE -->
+    <!-- SEZIONE 1: ENSEMBLE (24h) -->
     <div id="ens" class="content-section active">
         <div class="map-wrapper">
             <div class="controls-ensemble">
                 <button class="btn-nav" onclick="cambiaMappa('ens', -1)" title="Precedente">&lt;</button>
-                <div id="label-ens" class="label-display">Accumulo +00h</div>
-                <select id="select-ens" class="step-select" onchange="impostaMappa('ens', Number(this.value))"></select>
+                <div id="label-ens" class="label-display">Accumulo 01 - 24 ore</div>
                 <button class="btn-nav" onclick="cambiaMappa('ens', 1)" title="Successiva">&gt;</button>
             </div>
 
-            <img id="img-ens" src="mappa_ensemble_intervallo_000h.png" alt="Mappa Multi-Model Ensemble">
+            <img id="img-ens" src="mappa_ensemble_intervallo_24h.png" alt="Mappa Multi-Model Ensemble">
             <div id="fallback-ens" class="map-fallback">Immagine non disponibile per questa scadenza.</div>
 
             <div id="dots-ens" class="quick-select"></div>
 
             <div class="map-info">
                 <h3>Multi-Model Ensemble Mean</h3>
-                <p>Media pesata delle simulazioni probabilistiche d'ensemble (step 3h, 00–72h): <strong>50% ECMWF-ENS</strong>, <strong>25% GEFS</strong> e <strong>25% ICON-EPS</strong>.</p>
+                <p>Media pesata delle simulazioni probabilistiche d'ensemble: <strong>50% ECMWF-ENS</strong>, <strong>25% GEFS</strong> e <strong>25% ICON-EPS</strong>.</p>
             </div>
         </div>
     </div>
 
-    <!-- SEZIONE 2: DETERMINISTICO -->
+    <!-- SEZIONE 2: DETERMINISTICO (24h) -->
     <div id="det" class="content-section">
         <div class="map-wrapper">
             <div class="controls-ensemble">
                 <button class="btn-nav" onclick="cambiaMappa('det', -1)" title="Precedente">&lt;</button>
-                <div id="label-det" class="label-display">Accumulo +00h</div>
-                <select id="select-det" class="step-select" onchange="impostaMappa('det', Number(this.value))"></select>
+                <div id="label-det" class="label-display">Accumulo 01 - 24 ore</div>
                 <button class="btn-nav" onclick="cambiaMappa('det', 1)" title="Successiva">&gt;</button>
             </div>
 
-            <img id="img-det" src="mappa_deterministico_000h.png" alt="Mappa Multi-Model Deterministico">
+            <img id="img-det" src="mappa_deterministico_24h.png" alt="Mappa Multi-Model Deterministico">
             <div id="fallback-det" class="map-fallback">Immagine non disponibile per questa scadenza.</div>
 
             <div id="dots-det" class="quick-select"></div>
 
             <div class="map-info">
                 <h3>Multi-Model Deterministico Ad Alta Risoluzione</h3>
-                <p>Combinazione dei principali modelli deterministici (step 3h, 00–72h): <strong>50% ECMWF IFS</strong>, <strong>25% GFS</strong> e <strong>25% ICON</strong>.</p>
+                <p>Combinazione dei principali modelli deterministici: <strong>50% ECMWF IFS</strong>, <strong>25% GFS</strong> e <strong>25% ICON</strong>.</p>
             </div>
         </div>
     </div>
 
-    <!-- SEZIONE 2B: NEVE DETERMINISTICO -->
+    <!-- SEZIONE 2B: NEVE DETERMINISTICO (24h) -->
     <div id="neve" class="content-section">
         <div class="map-wrapper">
             <div class="controls-ensemble">
                 <button class="btn-nav" onclick="cambiaMappa('neve', -1)" title="Precedente">&lt;</button>
-                <div id="label-neve" class="label-display">Neve +00h</div>
-                <select id="select-neve" class="step-select" onchange="impostaMappa('neve', Number(this.value))"></select>
+                <div id="label-neve" class="label-display">Neve 01 - 24 ore</div>
                 <button class="btn-nav" onclick="cambiaMappa('neve', 1)" title="Successiva">&gt;</button>
             </div>
 
-            <img id="img-neve" src="mappa_neve_deterministico_000h.png" alt="Mappa Multi-Model Deterministico Neve">
+            <img id="img-neve" src="mappa_neve_deterministico_24h.png" alt="Mappa Multi-Model Deterministico Neve">
             <div id="fallback-neve" class="map-fallback">Immagine non disponibile per questa scadenza.</div>
 
             <div id="dots-neve" class="quick-select"></div>
 
             <div class="map-info">
-                <h3>Multi-Model Deterministico Neve (00–72h, step 3h)</h3>
-                <p>Accumulo nevoso stimato (stima operativa 10:1) su finestre triorarie fino a 72h: <strong>50% ECMWF IFS</strong>, <strong>25% GFS</strong> e <strong>25% ICON</strong>.</p>
+                <h3>Multi-Model Deterministico Neve (24h)</h3>
+                <p>Accumulo nevoso stimato (stima operativa 10:1) su finestre di 24 ore fino a 72h: <strong>50% ECMWF IFS</strong>, <strong>25% GFS</strong> e <strong>25% ICON</strong>.</p>
             </div>
         </div>
     </div>
 
-    <!-- SEZIONE 2C: MINIMI DEPRESSIONARI -->
+    <!-- SEZIONE 2C: MINIMI DEPRESSIONARI (triorario 00-72h) -->
     <div id="minimi" class="content-section">
         <div class="map-wrapper">
             <div class="controls-ensemble">
@@ -335,7 +339,7 @@
             <img id="img-minimi" src="mappa_minimi_pressione_000h.png" alt="Mappa Minimi Depressionari Multi-Modello">
             <div id="fallback-minimi" class="map-fallback">Immagine non disponibile per questa scadenza.</div>
 
-            <div id="dots-minimi" class="quick-select"></div>
+            <div id="dots-minimi" class="quick-select scrollable"></div>
 
             <div class="consensus-box">
                 <h4>Accordo modelli per i minimi rilevati</h4>
@@ -414,7 +418,15 @@
         evt.currentTarget.classList.add("active");
     }
 
-    function buildSteps(prefix, titlePrefix, stepHours = 3, maxHours = 72) {
+    function buildInterval24h(prefix, titlePrefix) {
+        return [
+            { src: `${prefix}_24h.png`, shortLabel: '01-24h', label: `${titlePrefix} 01 - 24 ore` },
+            { src: `${prefix}_48h.png`, shortLabel: '25-48h', label: `${titlePrefix} 25 - 48 ore` },
+            { src: `${prefix}_72h.png`, shortLabel: '49-72h', label: `${titlePrefix} 49 - 72 ore` }
+        ];
+    }
+
+    function buildSteps3h(prefix, titlePrefix, stepHours = 3, maxHours = 72) {
         const items = [];
         for (let h = 0; h <= maxHours; h += stepHours) {
             const hh = String(h).padStart(3, '0');
@@ -431,15 +443,15 @@
     }
 
     const galleries = {
-        ens: { items: buildSteps('mappa_ensemble_intervallo', 'Accumulo'), index: 0 },
-        det: { items: buildSteps('mappa_deterministico', 'Accumulo'), index: 0 },
-        neve: { items: buildSteps('mappa_neve_deterministico', 'Neve'), index: 0 },
-        minimi: { items: buildSteps('mappa_minimi_pressione', 'Pressione al suolo'), index: 0 }
+        ens: { items: buildInterval24h('mappa_ensemble_intervallo', 'Accumulo'), index: 0 },
+        det: { items: buildInterval24h('mappa_deterministico', 'Accumulo'), index: 0 },
+        neve: { items: buildInterval24h('mappa_neve_deterministico', 'Neve'), index: 0 },
+        minimi: { items: buildSteps3h('mappa_minimi_pressione', 'Pressione al suolo'), index: 0 }
     };
 
     async function aggiornaConsensoMinimi(item, bustCache) {
         const box = document.getElementById('consensus-minimi');
-        if (!box) return;
+        if (!box || !item.jsonSrc) return;
         const url = bustCache ? `${item.jsonSrc}?v=${Date.now()}` : item.jsonSrc;
         try {
             const resp = await fetch(url, { cache: 'no-store' });
@@ -468,14 +480,16 @@
             const imgEl = document.getElementById(`img-${key}`);
             const fallbackEl = document.getElementById(`fallback-${key}`);
 
-            selectEl.innerHTML = '';
+            if (selectEl) selectEl.innerHTML = '';
             dotsEl.innerHTML = '';
 
             g.items.forEach((item, idx) => {
-                const opt = document.createElement('option');
-                opt.value = idx;
-                opt.textContent = item.shortLabel;
-                selectEl.appendChild(opt);
+                if (selectEl) {
+                    const opt = document.createElement('option');
+                    opt.value = idx;
+                    opt.textContent = item.shortLabel;
+                    selectEl.appendChild(opt);
+                }
 
                 const dot = document.createElement('span');
                 dot.className = 'dot' + (idx === 0 ? ' active' : '');
@@ -508,7 +522,7 @@
         const dots = document.querySelectorAll(`#dots-${key} .dot`);
 
         labelEl.innerText = item.label;
-        selectEl.value = String(g.index);
+        if (selectEl) selectEl.value = String(g.index);
 
         dots.forEach((dot, idx) => {
             dot.classList.toggle('active', idx === g.index);
