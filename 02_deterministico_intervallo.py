@@ -94,6 +94,24 @@ def reduce_extra_dims(da):
     return da
 
 
+def fetch_herbie_with_fallback(model, product, fxx, search, fallback_hours=(0, 12, 24)):
+    """Prova il run corrente e, se assente/senza indice, ripiega sui run precedenti."""
+    last_err = None
+    for hours_back in fallback_hours:
+        dt = run_date_dt - pd.Timedelta(hours=hours_back)
+        run_str = dt.strftime('%Y-%m-%d %H:00')
+        try:
+            H = Herbie(date=run_str, fxx=fxx, model=model, product=product)
+            if getattr(H, 'grib', None) is None:
+                raise RuntimeError("GRIB non trovato")
+            ds = H.xarray(search)
+            return ds, run_str, hours_back
+        except Exception as e:
+            last_err = e
+            continue
+    raise RuntimeError(f"Nessun run disponibile per {model}/{product} (+{fxx}h): {last_err}")
+
+
 def resolve_icon_v1_run_dir(dt_utc):
     candidates = [
         dt_utc.strftime('%Y-%m-%dT%H%%3A00'),
@@ -129,16 +147,54 @@ def find_icon_v1_file_url(run_dir, fxx):
 
 
 def remap_icon_grib_to_italy(grib_path):
-    with open(grib_path, 'rb') as f:
-        msgid = eccodes.codes_grib_new_from_file(f)
-        if msgid is None:
-            raise ValueError("Messaggio GRIB2 ICON vuoto.")
-        try:
-            values = np.asarray(eccodes.codes_get_values(msgid), dtype=float)
-            lats = np.asarray(eccodes.codes_get_array(msgid, 'latitudes'), dtype=float)
-            lons = np.asarray(eccodes.codes_get_array(msgid, 'longitudes'), dtype=float)
-        finally:
-            eccodes.codes_release(msgid)
+    """Apre il GRIB2 ICON con cfgrib (prioritario) e fallback eccodes, poi rimappa su Italia."""
+    values = lats = lons = None
+
+    try:
+        ds = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': ''})
+        da = reduce_extra_dims(standardize_coords(get_precip_var(ds)))
+
+        if (
+            'latitude' in da.coords and 'longitude' in da.coords
+            and da['latitude'].ndim == 1 and da['longitude'].ndim == 1
+        ):
+            da_interp = da.interp(longitude=grid_lon, latitude=grid_lat, method='linear')
+            if da_interp.dims != ('latitude', 'longitude'):
+                da_interp = da_interp.transpose('latitude', 'longitude')
+            return np.clip(np.nan_to_num(da_interp.values, nan=0.0), 0.0, None)
+
+        if 'latitude' in da.coords and 'longitude' in da.coords:
+            lats = np.asarray(da['latitude'].values, dtype=float).ravel()
+            lons = np.asarray(da['longitude'].values, dtype=float).ravel()
+            values = np.asarray(da.values, dtype=float).ravel()
+    except Exception:
+        values = lats = lons = None
+
+    if values is None or lats is None or lons is None:
+        with open(grib_path, 'rb') as f:
+            msgid = eccodes.codes_grib_new_from_file(f)
+            if msgid is None:
+                raise ValueError("Messaggio GRIB2 ICON vuoto.")
+            try:
+                values = np.asarray(eccodes.codes_get_values(msgid), dtype=float)
+                grid_type = eccodes.codes_get(msgid, 'gridType')
+                if grid_type in ('regular_ll', 'rotated_ll'):
+                    ni = int(eccodes.codes_get(msgid, 'Ni'))
+                    nj = int(eccodes.codes_get(msgid, 'Nj'))
+                    lat_first = float(eccodes.codes_get(msgid, 'latitudeOfFirstGridPointInDegrees'))
+                    lat_last = float(eccodes.codes_get(msgid, 'latitudeOfLastGridPointInDegrees'))
+                    lon_first = float(eccodes.codes_get(msgid, 'longitudeOfFirstGridPointInDegrees'))
+                    lon_last = float(eccodes.codes_get(msgid, 'longitudeOfLastGridPointInDegrees'))
+                    lats_1d = np.linspace(lat_first, lat_last, nj)
+                    lons_1d = np.linspace(lon_first, lon_last, ni)
+                    lons_2d, lats_2d = np.meshgrid(lons_1d, lats_1d)
+                    lats = lats_2d.ravel()
+                    lons = lons_2d.ravel()
+                else:
+                    lats = np.asarray(eccodes.codes_get_array(msgid, 'latitudes'), dtype=float)
+                    lons = np.asarray(eccodes.codes_get_array(msgid, 'longitudes'), dtype=float)
+            finally:
+                eccodes.codes_release(msgid)
 
     lons = ((lons + 180.0) % 360.0) - 180.0
     pad = 0.6
@@ -174,25 +230,27 @@ def remap_icon_grib_to_italy(grib_path):
 def fetch_models(fxx):
     data = {}
 
-    # 1. ECMWF IFS (invariato)
+    # 1. ECMWF IFS (con fallback su run precedenti se 00z non è ancora pronto)
     try:
-        H_ecm = Herbie(date=run_date, fxx=fxx, model='ifs', product='oper')
-        ds_ecm = H_ecm.xarray('tp')
+        ds_ecm, used_run, back_h = fetch_herbie_with_fallback('ifs', 'oper', fxx, 'tp')
         tp_ecm = reduce_extra_dims(standardize_coords(get_precip_var(ds_ecm)))
         if float(np.nanmax(tp_ecm.values)) < 2.0:
             tp_ecm = tp_ecm * 1000.0
         ecm_interp = tp_ecm.interp(longitude=grid_lon, latitude=grid_lat, method='linear')
         data['ECMWF'] = np.clip(np.nan_to_num(ecm_interp.values, nan=0.0), 0, None)
+        if back_h > 0:
+            print(f"  ℹ️ ECMWF (+{fxx}h) in fallback su run {used_run} UTC")
     except Exception as e:
         print(f"  ⚠️ Errore ECMWF (+{fxx}h): {e}")
 
-    # 2. GFS (invariato)
+    # 2. GFS (con fallback leggero per coerenza se serve)
     try:
-        H_gfs = Herbie(date=run_date, fxx=fxx, model='gfs', product='pgrb2.0p25')
-        ds_gfs = H_gfs.xarray('APCP')
+        ds_gfs, used_run, back_h = fetch_herbie_with_fallback('gfs', 'pgrb2.0p25', fxx, 'APCP', fallback_hours=(0, 6, 12))
         tp_gfs = reduce_extra_dims(standardize_coords(get_precip_var(ds_gfs)))
         gfs_interp = tp_gfs.interp(longitude=grid_lon, latitude=grid_lat, method='linear')
         data['GFS'] = np.clip(np.nan_to_num(gfs_interp.values, nan=0.0), 0, None)
+        if back_h > 0:
+            print(f"  ℹ️ GFS (+{fxx}h) in fallback su run {used_run} UTC")
     except Exception as e:
         print(f"  ⚠️ Errore GFS (+{fxx}h): {e}")
 
