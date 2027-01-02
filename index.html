@@ -192,6 +192,7 @@
         <button class="tab-btn active" onclick="openTab(event, 'ens')">1. Multi-Model Ensemble</button>
         <button class="tab-btn" onclick="openTab(event, 'det')">2. Multi-Model Deterministico</button>
         <button class="tab-btn" onclick="openTab(event, 'neve')">2b. Neve Deterministico</button>
+        <button class="tab-btn" onclick="openTab(event, 'minimi')">2c. Minimi Depressionari</button>
         <button class="tab-btn" onclick="openTab(event, 'agro')">3. Quadro Agro-Meteo (24h)</button>
         <button class="tab-btn" onclick="openTab(event, 'fito')">4. Rischio Fitosanitario</button>
         <button class="tab-btn" onclick="openTab(event, 'idrico')">5. Bilancio Idrico & VPD</button>
@@ -270,6 +271,30 @@
         </div>
     </div>
 
+    <!-- SEZIONE 2C: MINIMI DEPRESSIONARI -->
+    <div id="minimi" class="content-section">
+        <div class="map-wrapper">
+            <div class="controls-ensemble">
+                <button class="btn-nav" onclick="cambiaMappaMinimi(-1)" title="Precedente">&lt;</button>
+                <div id="label-minimi" class="label-display">Pressione al suolo +24h</div>
+                <button class="btn-nav" onclick="cambiaMappaMinimi(1)" title="Successiva">&gt;</button>
+            </div>
+
+            <img id="img-minimi" src="mappa_minimi_pressione_24h.png" alt="Mappa Minimi Depressionari Multi-Modello">
+
+            <div class="quick-select">
+                <span class="dot active" onclick="impostaMappaMinimi(0)">+24h</span>
+                <span class="dot" onclick="impostaMappaMinimi(1)">+48h</span>
+                <span class="dot" onclick="impostaMappaMinimi(2)">+72h</span>
+            </div>
+
+            <div class="map-info">
+                <h3>Minimi Depressionari Consensuali &amp; Isobare Medie</h3>
+                <p>Campo medio ponderato di pressione al livello del mare (<strong>50% ECMWF</strong>, <strong>25% GFS</strong>, <strong>25% ICON</strong>) con isobare ogni 4 hPa, centri consensuali (<strong>L</strong> + valore hPa e accordo modelli) e spread dei singoli modelli.</p>
+            </div>
+        </div>
+    </div>
+
     <!-- SEZIONE 3: AGRO-METEO -->
     <div id="agro" class="content-section">
         <div class="map-wrapper">
@@ -315,7 +340,7 @@
     </div>
 
     <footer>
-        Elaborazione dati & Grafica: <strong>Delfry</strong>
+        Elaborazione dati &amp; Grafica: <strong>Delfry</strong>
     </footer>
 </div>
 
@@ -482,6 +507,55 @@
         aggiornaMappaNeve();
     }
 
+    // 3c. Gestione Scorrimento Mappe Minimi Depressionari (Tab 2c)
+    const mappeMinimi = [
+        { src: 'mappa_minimi_pressione_24h.png', label: 'Pressione al suolo +24h' },
+        { src: 'mappa_minimi_pressione_48h.png', label: 'Pressione al suolo +48h' },
+        { src: 'mappa_minimi_pressione_72h.png', label: 'Pressione al suolo +72h' }
+    ];
+
+    let indiceMinimi = 0;
+
+    function aggiornaMappaMinimi() {
+        const imgElement = document.getElementById('img-minimi');
+        const labelElement = document.getElementById('label-minimi');
+        const dots = document.querySelectorAll('#minimi .dot');
+
+        imgElement.style.opacity = '0.3';
+
+        setTimeout(() => {
+            const timestamp = new Date().getTime();
+            imgElement.src = mappeMinimi[indiceMinimi].src + '?v=' + timestamp;
+            labelElement.innerText = mappeMinimi[indiceMinimi].label;
+            imgElement.style.opacity = '1';
+        }, 150);
+
+        dots.forEach((dot, idx) => {
+            if (idx === indiceMinimi) {
+                dot.classList.add('active');
+            } else {
+                dot.classList.remove('active');
+            }
+        });
+    }
+
+    function cambiaMappaMinimi(direzione) {
+        indiceMinimi += direzione;
+
+        if (indiceMinimi < 0) {
+            indiceMinimi = mappeMinimi.length - 1;
+        } else if (indiceMinimi >= mappeMinimi.length) {
+            indiceMinimi = 0;
+        }
+
+        aggiornaMappaMinimi();
+    }
+
+    function impostaMappaMinimi(index) {
+        indiceMinimi = index;
+        aggiornaMappaMinimi();
+    }
+
     // Navigazione da tastiera generica basata sulla Tab attiva
     document.addEventListener('keydown', function(e) {
         const activeTab = document.querySelector('.content-section.active');
@@ -495,6 +569,9 @@
             } else if (activeTab.id === 'neve') {
                 if (e.key === "ArrowLeft") cambiaMappaNeve(-1);
                 if (e.key === "ArrowRight") cambiaMappaNeve(1);
+            } else if (activeTab.id === 'minimi') {
+                if (e.key === "ArrowLeft") cambiaMappaMinimi(-1);
+                if (e.key === "ArrowRight") cambiaMappaMinimi(1);
             }
         }
     });
