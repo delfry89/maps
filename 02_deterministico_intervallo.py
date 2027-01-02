@@ -50,6 +50,11 @@ TARGET_SHAPE = (len(grid_lat), len(grid_lon))
 
 BASE_ICON_V1_URL = "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/TOT_PREC/r"
 
+# Griglia ICON-EU (NetCDF con clon/clat in radianti, oppure cache .npz)
+ICON_GRID_PATH = os.environ.get("ICON_EU_GRID_PATH", ".cache/icon_eu_grid.nc")
+ICON_GRID_CACHE_NPZ = os.path.join(tempfile.gettempdir(), "icon_eu_italy_grid_cache.npz")
+_ICON_GRID_MEM = None
+
 
 # =========================================================
 # FUNZIONI UTILI
@@ -146,83 +151,111 @@ def find_icon_v1_file_url(run_dir, fxx):
     return s_url + matches[0]
 
 
-def remap_icon_grib_to_italy(grib_path):
-    """Apre il GRIB2 ICON con cfgrib (prioritario) e fallback eccodes, poi rimappa su Italia."""
-    values = lats = lons = None
+def _rad_to_deg_lon(lon_rad):
+    deg = np.degrees(np.asarray(lon_rad, dtype=float))
+    return ((deg + 180.0) % 360.0) - 180.0
 
-    try:
-        ds = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': ''})
-        da = reduce_extra_dims(standardize_coords(get_precip_var(ds)))
 
-        if (
-            'latitude' in da.coords and 'longitude' in da.coords
-            and da['latitude'].ndim == 1 and da['longitude'].ndim == 1
-        ):
-            da_interp = da.interp(longitude=grid_lon, latitude=grid_lat, method='linear')
-            if da_interp.dims != ('latitude', 'longitude'):
-                da_interp = da_interp.transpose('latitude', 'longitude')
-            return np.clip(np.nan_to_num(da_interp.values, nan=0.0), 0.0, None)
+def load_icon_grid_coords():
+    """Carica clon/clat (radianti -> gradi) da NetCDF o cache .npz e prepara la maschera Italia."""
+    global _ICON_GRID_MEM
+    if _ICON_GRID_MEM is not None:
+        return _ICON_GRID_MEM
 
-        if 'latitude' in da.coords and 'longitude' in da.coords:
-            lats = np.asarray(da['latitude'].values, dtype=float).ravel()
-            lons = np.asarray(da['longitude'].values, dtype=float).ravel()
-            values = np.asarray(da.values, dtype=float).ravel()
-    except Exception:
-        values = lats = lons = None
-
-    if values is None or lats is None or lons is None:
-        with open(grib_path, 'rb') as f:
-            msgid = eccodes.codes_grib_new_from_file(f)
-            if msgid is None:
-                raise ValueError("Messaggio GRIB2 ICON vuoto.")
-            try:
-                values = np.asarray(eccodes.codes_get_values(msgid), dtype=float)
-                grid_type = eccodes.codes_get(msgid, 'gridType')
-                if grid_type in ('regular_ll', 'rotated_ll'):
-                    ni = int(eccodes.codes_get(msgid, 'Ni'))
-                    nj = int(eccodes.codes_get(msgid, 'Nj'))
-                    lat_first = float(eccodes.codes_get(msgid, 'latitudeOfFirstGridPointInDegrees'))
-                    lat_last = float(eccodes.codes_get(msgid, 'latitudeOfLastGridPointInDegrees'))
-                    lon_first = float(eccodes.codes_get(msgid, 'longitudeOfFirstGridPointInDegrees'))
-                    lon_last = float(eccodes.codes_get(msgid, 'longitudeOfLastGridPointInDegrees'))
-                    lats_1d = np.linspace(lat_first, lat_last, nj)
-                    lons_1d = np.linspace(lon_first, lon_last, ni)
-                    lons_2d, lats_2d = np.meshgrid(lons_1d, lats_1d)
-                    lats = lats_2d.ravel()
-                    lons = lons_2d.ravel()
-                else:
-                    lats = np.asarray(eccodes.codes_get_array(msgid, 'latitudes'), dtype=float)
-                    lons = np.asarray(eccodes.codes_get_array(msgid, 'longitudes'), dtype=float)
-            finally:
-                eccodes.codes_release(msgid)
-
-    lons = ((lons + 180.0) % 360.0) - 180.0
     pad = 0.6
-    mask = (
-        (lons >= lon_min - pad) & (lons <= lon_max + pad) &
-        (lats >= lat_min - pad) & (lats <= lat_max + pad) &
-        np.isfinite(values)
-    )
-    if not np.any(mask):
-        raise ValueError("Nessun punto ICON ricade sul dominio Italia.")
 
-    sub_lons = lons[mask]
-    sub_lats = lats[mask]
-    sub_vals = np.clip(values[mask], 0.0, None)
+    if os.path.exists(ICON_GRID_CACHE_NPZ):
+        cached = np.load(ICON_GRID_CACHE_NPZ)
+        _ICON_GRID_MEM = (
+            int(cached["total_cells"]),
+            cached["mask_idx"],
+            cached["sub_lons"],
+            cached["sub_lats"],
+        )
+        return _ICON_GRID_MEM
+
+    if not os.path.exists(ICON_GRID_PATH):
+        raise FileNotFoundError(
+            f"Griglia ICON-EU non trovata in '{ICON_GRID_PATH}'. "
+            "Salva il file .nc di griglia ICON-EU (con clon/clat) o imposta ICON_EU_GRID_PATH."
+        )
+
+    with xr.open_dataset(ICON_GRID_PATH) as ds_grid:
+        lon_name = next((k for k in ("clon", "lon", "longitude") if k in ds_grid.variables), None)
+        lat_name = next((k for k in ("clat", "lat", "latitude") if k in ds_grid.variables), None)
+        if not lon_name or not lat_name:
+            raise KeyError(f"Variabili clon/clat non trovate in {ICON_GRID_PATH}: {list(ds_grid.variables)}")
+
+        all_lons = _rad_to_deg_lon(ds_grid[lon_name].values).ravel()
+        all_lats = np.degrees(np.asarray(ds_grid[lat_name].values, dtype=float)).ravel()
+
+    total_cells = int(all_lons.shape[0])
+    mask = (
+        (all_lons >= lon_min - pad) & (all_lons <= lon_max + pad) &
+        (all_lats >= lat_min - pad) & (all_lats <= lat_max + pad) &
+        np.isfinite(all_lons) & np.isfinite(all_lats)
+    )
+    mask_idx = np.flatnonzero(mask)
+    sub_lons = all_lons[mask_idx]
+    sub_lats = all_lats[mask_idx]
+
+    np.savez_compressed(
+        ICON_GRID_CACHE_NPZ,
+        total_cells=np.array(total_cells, dtype=np.int64),
+        mask_idx=mask_idx,
+        sub_lons=sub_lons,
+        sub_lats=sub_lats,
+    )
+    _ICON_GRID_MEM = (total_cells, mask_idx, sub_lons, sub_lats)
+    return _ICON_GRID_MEM
+
+
+def read_icon_grib_values_only(grib_path):
+    """Legge solo i valori del campo GRIB2 senza richiedere latitudes/longitudes a eccodes."""
+    with open(grib_path, "rb") as f:
+        msgid = eccodes.codes_grib_new_from_file(f)
+        if msgid is None:
+            raise ValueError("Messaggio GRIB2 ICON vuoto.")
+        try:
+            values = np.asarray(eccodes.codes_get_values(msgid), dtype=float).ravel()
+        finally:
+            eccodes.codes_release(msgid)
+    return values
+
+
+def remap_icon_grib_to_italy(grib_path):
+    """Rimappa un GRIB2 ICON-EU su griglia non strutturata usando la griglia NetCDF clon/clat."""
+    total_cells, mask_idx, sub_lons, sub_lats = load_icon_grid_coords()
+    values = read_icon_grib_values_only(grib_path)
+
+    if values.shape[0] == mask_idx.shape[0]:
+        sub_vals = np.clip(values, 0.0, None)
+    elif values.shape[0] == total_cells:
+        sub_vals = np.clip(values[mask_idx], 0.0, None)
+    else:
+        raise ValueError(
+            f"Lunghezza dati ICON ({values.shape[0]}) incompatibile con la griglia "
+            f"(totale={total_cells}, ritaglio={mask_idx.shape[0]})."
+        )
+
+    valid = np.isfinite(sub_lons) & np.isfinite(sub_lats) & np.isfinite(sub_vals)
+    if not np.any(valid):
+        raise ValueError("Nessun punto ICON valido sul dominio Italia.")
 
     lon_2d, lat_2d = np.meshgrid(grid_lon, grid_lat)
-    target_pts = np.column_stack([lon_2d.ravel(), lat_2d.ravel()])
-    src_pts = np.column_stack([sub_lons, sub_lats])
+    tree = cKDTree(np.column_stack([sub_lons[valid], sub_lats[valid]]))
+    dists, idxs = tree.query(
+        np.column_stack([lon_2d.ravel(), lat_2d.ravel()]),
+        k=min(4, int(valid.sum())),
+    )
 
-    tree = cKDTree(src_pts)
-    dists, idxs = tree.query(target_pts, k=min(4, len(src_pts)))
-
+    vals_valid = sub_vals[valid]
     if dists.ndim == 1:
-        grid_vals = sub_vals[idxs]
+        grid_vals = vals_valid[idxs]
     else:
         weights = 1.0 / np.maximum(dists, 1e-9) ** 2
         weights /= np.sum(weights, axis=1, keepdims=True)
-        grid_vals = np.sum(weights * sub_vals[idxs], axis=1)
+        grid_vals = np.sum(weights * vals_valid[idxs], axis=1)
 
     return np.clip(grid_vals.reshape(TARGET_SHAPE), 0.0, None)
 
