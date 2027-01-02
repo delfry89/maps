@@ -73,6 +73,15 @@ def _norm_uuid(u):
     return re.sub(r'[^0-9a-fA-F]', '', (u or '')).lower()
 
 
+def _log_stats(prefix, arr):
+    clean = np.asarray(arr, dtype=float)
+    clean = clean[np.isfinite(clean)]
+    if clean.size == 0:
+        print(f"  📊 {prefix}: nessun dato valido")
+        return
+    print(f"  📊 {prefix}: max={np.max(clean):.2f} cm | p99={np.percentile(clean, 99):.2f} cm")
+
+
 def get_snow_var(ds):
     candidates = [
         'sf', 'asnow', 'WEASD', 'weasd', 'SNOW', 'snow',
@@ -124,21 +133,21 @@ def reduce_extra_dims(da):
     return da
 
 
-def to_cm_snow(da, model_name):
-    """Converte l'accumulo in cm di neve (approssimazione operativa 10:1 su mm w.e.)."""
-    arr = np.asarray(da.values, dtype=float)
-    units = str(da.attrs.get('units', '')).lower()
+def mm_we_to_snow_cm(arr_mm_we):
+    """Converte mm di acqua equivalente (kg/m2) in cm di neve fresca (rapporto 10:1)."""
+    return np.clip(np.nan_to_num(np.asarray(arr_mm_we, dtype=float), nan=0.0), 0.0, None) * 0.1
 
-    if model_name == 'ECMWF' or units == 'm':
-        # 1 m w.e. = 1000 mm w.e. -> con rapporto 10:1 = 100 cm
-        if np.nanmax(arr) < 2.0:
-            arr = arr * 1000.0 * 0.1
-        else:
-            arr = arr * 0.1
-    else:
-        # GFS WEASD / ICON TOT_SNOW sono tipicamente kg/m2 (mm w.e.)
-        arr = arr * 0.1
-    return arr
+
+def to_mm_we_snow(da, model_name):
+    """Normalizza l'accumulo nevoso del modello in mm w.e. (kg/m2)."""
+    arr = np.asarray(da.values, dtype=float)
+    units = str(da.attrs.get('units', '')).lower().strip()
+
+    if model_name == 'ECMWF' or units in ('m', 'm of water equivalent'):
+        # ECMWF IFS 'sf' è in metri w.e. (1 m = 1000 mm w.e.)
+        if np.nanmax(arr) < 5.0:
+            arr = arr * 1000.0
+    return np.clip(np.nan_to_num(arr, nan=0.0), 0.0, None)
 
 
 def fetch_herbie_with_fallback(model, product, fxx, search, fallback_hours=(0, 12, 24)):
@@ -398,7 +407,8 @@ def load_icon_grid_coords(uuid_val="", grid_used=None):
     return res
 
 
-def remap_icon_snow_grib_to_italy(grib_path):
+def remap_icon_snow_grib_to_italy_mm_we(grib_path):
+    """Rimappa ICON neve su griglia Italia restituendo mm w.e. (senza conversione in cm)."""
     uuid_val, grid_used, values = inspect_icon_grib_meta_and_values(grib_path)
     total_cells, mask_idx, sub_lons, sub_lats = load_icon_grid_coords(uuid_val=uuid_val, grid_used=grid_used)
 
@@ -423,7 +433,7 @@ def remap_icon_snow_grib_to_italy(grib_path):
         k=min(4, int(valid.sum())),
     )
 
-    vals_valid = sub_vals[valid] * 0.1  # mm w.e. -> cm neve (10:1)
+    vals_valid = sub_vals[valid]
     if dists.ndim == 1:
         grid_vals = vals_valid[idxs]
     else:
@@ -434,21 +444,23 @@ def remap_icon_snow_grib_to_italy(grib_path):
     return np.clip(grid_vals.reshape(TARGET_SHAPE), 0.0, None)
 
 
-def fetch_snow_models(fxx):
+def fetch_snow_models_mm_we(fxx):
+    """Restituisce i campi neve cumulati in mm w.e. per ciascun modello."""
     data = {}
 
     # 1. ECMWF IFS (snowfall 'sf')
     try:
         ds_ecm, used_run, back_h = fetch_herbie_with_fallback('ifs', 'oper', fxx, 'sf')
         sn_ecm = reduce_extra_dims(standardize_coords(get_snow_var(ds_ecm)))
-        ecm_cm = to_cm_snow(sn_ecm, 'ECMWF')
+        ecm_mm = to_mm_we_snow(sn_ecm, 'ECMWF')
         ecm_da = xr.DataArray(
-            ecm_cm,
+            ecm_mm,
             coords={'latitude': sn_ecm.latitude, 'longitude': sn_ecm.longitude},
             dims=('latitude', 'longitude')
         )
         ecm_interp = ecm_da.interp(longitude=grid_lon, latitude=grid_lat, method='linear')
         data['ECMWF'] = np.clip(np.nan_to_num(ecm_interp.values, nan=0.0), 0, None)
+        _log_stats(f"ECMWF +{fxx}h (cum)", mm_we_to_snow_cm(data['ECMWF']))
         if back_h > 0:
             print(f"  ℹ️ ECMWF neve (+{fxx}h) in fallback su run {used_run} UTC")
     except Exception as e:
@@ -460,14 +472,15 @@ def fetch_snow_models(fxx):
             'gfs', 'pgrb2.0p25', fxx, 'WEASD', fallback_hours=(0, 6, 12)
         )
         sn_gfs = reduce_extra_dims(standardize_coords(get_snow_var(ds_gfs)))
-        gfs_cm = to_cm_snow(sn_gfs, 'GFS')
+        gfs_mm = to_mm_we_snow(sn_gfs, 'GFS')
         gfs_da = xr.DataArray(
-            gfs_cm,
+            gfs_mm,
             coords={'latitude': sn_gfs.latitude, 'longitude': sn_gfs.longitude},
             dims=('latitude', 'longitude')
         )
         gfs_interp = gfs_da.interp(longitude=grid_lon, latitude=grid_lat, method='linear')
         data['GFS'] = np.clip(np.nan_to_num(gfs_interp.values, nan=0.0), 0, None)
+        _log_stats(f"GFS +{fxx}h (cum)", mm_we_to_snow_cm(data['GFS']))
         if back_h > 0:
             print(f"  ℹ️ GFS neve (+{fxx}h) in fallback su run {used_run} UTC")
     except Exception as e:
@@ -485,9 +498,10 @@ def fetch_snow_models(fxx):
             icon_url = find_icon_v1_file_url(base_url, run_dir, fxx)
             _download_file_with_fallbacks(icon_url, tmp_dl, timeout=60)
             _decompress_if_needed(tmp_dl, tmp_grib)
-            data['ICON'] = remap_icon_snow_grib_to_italy(tmp_grib)
+            data['ICON'] = remap_icon_snow_grib_to_italy_mm_we(tmp_grib)
             icon_loaded = True
             print(f"  ✅ ICON neve (+{fxx}h) caricato via DWD v1 ({run_dir})")
+            _log_stats(f"ICON +{fxx}h (cum)", mm_we_to_snow_cm(data['ICON']))
             break
         except Exception as e:
             last_icon_err = e
@@ -508,9 +522,9 @@ def fetch_snow_models(fxx):
 data_cache = {}
 
 
-def get_cached_snow(fxx):
+def get_cached_snow_mm_we(fxx):
     if fxx not in data_cache:
-        data_cache[fxx] = fetch_snow_models(fxx)
+        data_cache[fxx] = fetch_snow_models_mm_we(fxx)
     return data_cache[fxx]
 
 
@@ -525,27 +539,31 @@ for step in intervalli:
 
     print(f"\n--- Elaborazione Neve Intervallo: +{ore_start+1}h -> +{ore_target}h ---")
 
-    data_target = get_cached_snow(ore_target)
-    data_start = get_cached_snow(ore_start) if ore_start > 0 else {m: np.zeros(TARGET_SHAPE) for m in data_target}
+    data_target = get_cached_snow_mm_we(ore_target)
+    data_start = get_cached_snow_mm_we(ore_start) if ore_start > 0 else {m: np.zeros(TARGET_SHAPE) for m in data_target}
 
-    models_interval_data = {}
+    models_interval_cm = {}
     weights_map = {'ECMWF': peso_ECMWF, 'GFS': peso_GFS, 'ICON': peso_ICON}
     active_weights = {}
 
     for m in data_target:
         if m in data_start:
-            models_interval_data[m] = np.clip(data_target[m] - data_start[m], 0, None)
+            diff_mm = np.clip(data_target[m] - data_start[m], 0, None)
+            diff_cm = mm_we_to_snow_cm(diff_mm)
+            models_interval_cm[m] = diff_cm
+            _log_stats(f"{m} +{ore_start+1}h->{ore_target}h", diff_cm)
             if m in weights_map:
                 active_weights[m] = weights_map[m]
 
-    if not models_interval_data:
+    if not models_interval_cm:
         print(f"⚠️ Impossibile calcolare la neve per +{ore_start+1}h->+{ore_target}h. Salto.")
         continue
 
     tot_w = sum(active_weights.values())
-    snow_weighted = sum((active_weights[m] / tot_w) * models_interval_data[m] for m in models_interval_data)
+    snow_weighted = sum((active_weights[m] / tot_w) * models_interval_cm[m] for m in models_interval_cm)
+    _log_stats(f"PESATO +{ore_start+1}h->{ore_target}h", snow_weighted)
 
-    info_pesi = [f"{m} ({int((active_weights[m]/tot_w)*100)}%)" for m in models_interval_data]
+    info_pesi = [f"{m} ({int((active_weights[m]/tot_w)*100)}%)" for m in models_interval_cm]
     title_pesi = " | ".join(info_pesi)
 
     # =========================================================
