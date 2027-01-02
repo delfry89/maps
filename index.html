@@ -94,7 +94,6 @@
             transition: opacity 0.2s ease-in-out;
         }
 
-        /* STILI PER I CONTROLLI DI SCORRIMENTO MAPPE */
         .controls-ensemble {
             display: flex;
             align-items: center;
@@ -128,7 +127,7 @@
         .label-display {
             font-weight: bold;
             font-size: 1.05rem;
-            min-width: 200px;
+            min-width: 220px;
             background: #eef3f7;
             padding: 8px 16px;
             border-radius: 6px;
@@ -136,26 +135,84 @@
             color: var(--primary-color);
         }
 
+        .step-select {
+            padding: 8px 12px;
+            font-size: 0.95rem;
+            font-weight: 600;
+            border-radius: 6px;
+            border: 1px solid #cbd5e1;
+            background-color: #ffffff;
+            color: var(--primary-color);
+            cursor: pointer;
+        }
+
         .quick-select {
             display: flex;
-            justify-content: center;
-            gap: 8px;
+            justify-content: flex-start;
+            gap: 6px;
             margin-top: 15px;
+            overflow-x: auto;
+            padding-bottom: 8px;
+            scrollbar-width: thin;
         }
 
         .dot {
-            padding: 6px 14px;
-            font-size: 0.85rem;
+            flex: 0 0 auto;
+            padding: 5px 11px;
+            font-size: 0.8rem;
             border-radius: 15px;
             background: #e0e0e0;
             cursor: pointer;
             font-weight: 600;
             transition: all 0.2s;
+            user-select: none;
         }
 
         .dot.active {
             background: var(--primary-color);
             color: white;
+        }
+
+        .map-fallback {
+            display: none;
+            margin: 12px auto 0;
+            max-width: 720px;
+            padding: 14px 18px;
+            border-radius: 8px;
+            background: #fff8eb;
+            border: 1px solid #f59e0b;
+            color: #92400e;
+            font-size: 0.92rem;
+        }
+
+        .consensus-box {
+            margin-top: 16px;
+            text-align: left;
+            background-color: #f8fafc;
+            border: 1px solid #dbeafe;
+            border-radius: 8px;
+            padding: 14px 18px;
+        }
+
+        .consensus-box h4 {
+            margin: 0 0 10px 0;
+            color: var(--primary-color);
+            font-size: 1rem;
+        }
+
+        .consensus-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .consensus-chip {
+            background: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-left: 4px solid #dc2626;
+            border-radius: 6px;
+            padding: 8px 12px;
+            font-size: 0.88rem;
         }
 
         .map-info {
@@ -185,7 +242,7 @@
 <div class="container">
     <header>
         <h1>Dashboard Meteo & Agro-Clima</h1>
-        <p>Previsioni Multi-Modello, Monitoraggio Agro-Meteo, Difesa Fitosanitaria e Bilancio Idrico</p>
+        <p>Previsioni Multi-Modello (00–72h ogni 3h), Monitoraggio Agro-Meteo, Difesa Fitosanitaria e Bilancio Idrico</p>
     </header>
 
     <div class="nav-tabs">
@@ -203,22 +260,20 @@
     <div id="ens" class="content-section active">
         <div class="map-wrapper">
             <div class="controls-ensemble">
-                <button class="btn-nav" onclick="cambiaMappaEnsemble(-1)" title="Precedente">&lt;</button>
-                <div id="label-ensemble" class="label-display">Accumulo 01 - 24 ore</div>
-                <button class="btn-nav" onclick="cambiaMappaEnsemble(1)" title="Successiva">&gt;</button>
+                <button class="btn-nav" onclick="cambiaMappa('ens', -1)" title="Precedente">&lt;</button>
+                <div id="label-ens" class="label-display">Accumulo +00h</div>
+                <select id="select-ens" class="step-select" onchange="impostaMappa('ens', Number(this.value))"></select>
+                <button class="btn-nav" onclick="cambiaMappa('ens', 1)" title="Successiva">&gt;</button>
             </div>
 
-            <img id="img-ensemble" src="mappa_ensemble_intervallo_24h.png" alt="Mappa Multi-Model Ensemble">
+            <img id="img-ens" src="mappa_ensemble_intervallo_000h.png" alt="Mappa Multi-Model Ensemble">
+            <div id="fallback-ens" class="map-fallback">Immagine non disponibile per questa scadenza.</div>
 
-            <div class="quick-select">
-                <span class="dot active" onclick="impostaMappaEnsemble(0)">01-24h</span>
-                <span class="dot" onclick="impostaMappaEnsemble(1)">25-48h</span>
-                <span class="dot" onclick="impostaMappaEnsemble(2)">49-72h</span>
-            </div>
+            <div id="dots-ens" class="quick-select"></div>
 
             <div class="map-info">
                 <h3>Multi-Model Ensemble Mean</h3>
-                <p>Media pesata delle simulazioni probabilistiche d'ensemble: <strong>50% ECMWF-ENS</strong>, <strong>25% GEFS</strong> e <strong>25% ICON-EPS</strong>.</p>
+                <p>Media pesata delle simulazioni probabilistiche d'ensemble (step 3h, 00–72h): <strong>50% ECMWF-ENS</strong>, <strong>25% GEFS</strong> e <strong>25% ICON-EPS</strong>.</p>
             </div>
         </div>
     </div>
@@ -227,22 +282,20 @@
     <div id="det" class="content-section">
         <div class="map-wrapper">
             <div class="controls-ensemble">
-                <button class="btn-nav" onclick="cambiaMappaDeterministico(-1)" title="Precedente">&lt;</button>
-                <div id="label-deterministico" class="label-display">Accumulo 01 - 24 ore</div>
-                <button class="btn-nav" onclick="cambiaMappaDeterministico(1)" title="Successiva">&gt;</button>
+                <button class="btn-nav" onclick="cambiaMappa('det', -1)" title="Precedente">&lt;</button>
+                <div id="label-det" class="label-display">Accumulo +00h</div>
+                <select id="select-det" class="step-select" onchange="impostaMappa('det', Number(this.value))"></select>
+                <button class="btn-nav" onclick="cambiaMappa('det', 1)" title="Successiva">&gt;</button>
             </div>
 
-            <img id="img-deterministico" src="mappa_deterministico_24h.png" alt="Mappa Multi-Model Deterministico">
+            <img id="img-det" src="mappa_deterministico_000h.png" alt="Mappa Multi-Model Deterministico">
+            <div id="fallback-det" class="map-fallback">Immagine non disponibile per questa scadenza.</div>
 
-            <div class="quick-select">
-                <span class="dot active" onclick="impostaMappaDeterministico(0)">01-24h</span>
-                <span class="dot" onclick="impostaMappaDeterministico(1)">25-48h</span>
-                <span class="dot" onclick="impostaMappaDeterministico(2)">49-72h</span>
-            </div>
+            <div id="dots-det" class="quick-select"></div>
 
             <div class="map-info">
                 <h3>Multi-Model Deterministico Ad Alta Risoluzione</h3>
-                <p>Combinazione dei principali modelli deterministici: <strong>50% ECMWF IFS</strong>, <strong>25% GFS</strong> e <strong>25% ICON</strong>.</p>
+                <p>Combinazione dei principali modelli deterministici (step 3h, 00–72h): <strong>50% ECMWF IFS</strong>, <strong>25% GFS</strong> e <strong>25% ICON</strong>.</p>
             </div>
         </div>
     </div>
@@ -251,22 +304,20 @@
     <div id="neve" class="content-section">
         <div class="map-wrapper">
             <div class="controls-ensemble">
-                <button class="btn-nav" onclick="cambiaMappaNeve(-1)" title="Precedente">&lt;</button>
-                <div id="label-neve" class="label-display">Neve 01 - 24 ore</div>
-                <button class="btn-nav" onclick="cambiaMappaNeve(1)" title="Successiva">&gt;</button>
+                <button class="btn-nav" onclick="cambiaMappa('neve', -1)" title="Precedente">&lt;</button>
+                <div id="label-neve" class="label-display">Neve +00h</div>
+                <select id="select-neve" class="step-select" onchange="impostaMappa('neve', Number(this.value))"></select>
+                <button class="btn-nav" onclick="cambiaMappa('neve', 1)" title="Successiva">&gt;</button>
             </div>
 
-            <img id="img-neve" src="mappa_neve_deterministico_24h.png" alt="Mappa Multi-Model Deterministico Neve">
+            <img id="img-neve" src="mappa_neve_deterministico_000h.png" alt="Mappa Multi-Model Deterministico Neve">
+            <div id="fallback-neve" class="map-fallback">Immagine non disponibile per questa scadenza.</div>
 
-            <div class="quick-select">
-                <span class="dot active" onclick="impostaMappaNeve(0)">01-24h</span>
-                <span class="dot" onclick="impostaMappaNeve(1)">25-48h</span>
-                <span class="dot" onclick="impostaMappaNeve(2)">49-72h</span>
-            </div>
+            <div id="dots-neve" class="quick-select"></div>
 
             <div class="map-info">
-                <h3>Multi-Model Deterministico Neve (24h)</h3>
-                <p>Accumulo nevoso stimato (stima operativa 10:1) su finestre di 24 ore fino a 72h: <strong>50% ECMWF IFS</strong>, <strong>25% GFS</strong> e <strong>25% ICON</strong>.</p>
+                <h3>Multi-Model Deterministico Neve (00–72h, step 3h)</h3>
+                <p>Accumulo nevoso stimato (stima operativa 10:1) su finestre triorarie fino a 72h: <strong>50% ECMWF IFS</strong>, <strong>25% GFS</strong> e <strong>25% ICON</strong>.</p>
             </div>
         </div>
     </div>
@@ -275,22 +326,27 @@
     <div id="minimi" class="content-section">
         <div class="map-wrapper">
             <div class="controls-ensemble">
-                <button class="btn-nav" onclick="cambiaMappaMinimi(-1)" title="Precedente">&lt;</button>
-                <div id="label-minimi" class="label-display">Pressione al suolo +24h</div>
-                <button class="btn-nav" onclick="cambiaMappaMinimi(1)" title="Successiva">&gt;</button>
+                <button class="btn-nav" onclick="cambiaMappa('minimi', -1)" title="Precedente">&lt;</button>
+                <div id="label-minimi" class="label-display">Pressione al suolo +00h</div>
+                <select id="select-minimi" class="step-select" onchange="impostaMappa('minimi', Number(this.value))"></select>
+                <button class="btn-nav" onclick="cambiaMappa('minimi', 1)" title="Successiva">&gt;</button>
             </div>
 
-            <img id="img-minimi" src="mappa_minimi_pressione_24h.png" alt="Mappa Minimi Depressionari Multi-Modello">
+            <img id="img-minimi" src="mappa_minimi_pressione_000h.png" alt="Mappa Minimi Depressionari Multi-Modello">
+            <div id="fallback-minimi" class="map-fallback">Immagine non disponibile per questa scadenza.</div>
 
-            <div class="quick-select">
-                <span class="dot active" onclick="impostaMappaMinimi(0)">+24h</span>
-                <span class="dot" onclick="impostaMappaMinimi(1)">+48h</span>
-                <span class="dot" onclick="impostaMappaMinimi(2)">+72h</span>
+            <div id="dots-minimi" class="quick-select"></div>
+
+            <div class="consensus-box">
+                <h4>Accordo modelli per i minimi rilevati</h4>
+                <div id="consensus-minimi" class="consensus-list">
+                    <span class="consensus-chip">In attesa del file <code>minimi_consenso_000h.json</code></span>
+                </div>
             </div>
 
             <div class="map-info">
-                <h3>Minimi Depressionari Consensuali &amp; Isobare Medie</h3>
-                <p>Campo medio ponderato di pressione al livello del mare (<strong>50% ECMWF</strong>, <strong>25% GFS</strong>, <strong>25% ICON</strong>) con isobare ogni 4 hPa, centri consensuali (<strong>L</strong> + valore hPa e accordo modelli) e spread dei singoli modelli.</p>
+                <h3>Minimi Depressionari Consensuali &amp; Isobare Medie (00–72h, step 3h)</h3>
+                <p>Campo medio ponderato di pressione al livello del mare (<strong>50% ECMWF</strong>, <strong>25% GFS</strong>, <strong>25% ICON</strong>) con isobare ogni 4 hPa, centri consensuali (<strong>L</strong> + valore hPa, accordo modelli e sigle) e spread dei singoli modelli.</p>
             </div>
         </div>
     </div>
@@ -298,7 +354,7 @@
     <!-- SEZIONE 3: AGRO-METEO -->
     <div id="agro" class="content-section">
         <div class="map-wrapper">
-            <img src="mappe_sovrapposte_24h.png" alt="Mappe Agro-Meteo 24h">
+            <img src="mappe_sovrapposte_24h.png" alt="Mappe Agro-Meteo 24h" onerror="this.style.display='none'">
             <div class="map-info">
                 <h3>Quadro Agro-Meteo Operativo (Centro Italia)</h3>
                 <p>Rischio infezione fungina, pioggia cumulata, Evapotraspirazione (ET0) e Gradi Giorno (GDD).</p>
@@ -309,7 +365,7 @@
     <!-- SEZIONE 4: FITOSANITARIO -->
     <div id="fito" class="content-section">
         <div class="map-wrapper">
-            <img src="mappe_rischio_fitosanitario.png" alt="Mappa Rischio Fitosanitario Oidio e Bagnatura Fogliare">
+            <img src="mappe_rischio_fitosanitario.png" alt="Mappa Rischio Fitosanitario Oidio e Bagnatura Fogliare" onerror="this.style.display='none'">
             <div class="map-info">
                 <h3>Monitoraggio Rischio Fitosanitario e Bagnatura Fogliare</h3>
                 <p>Stima del rischio di sviluppo per <strong>Oidio (Uncinula necator)</strong> e conteggio delle <strong>Ore di Bagnatura Fogliare (LWD)</strong> nelle 24 ore per la prevenzione di Peronospora e Botrite.</p>
@@ -320,7 +376,7 @@
     <!-- SEZIONE 5: BILANCIO IDRICO & VPD -->
     <div id="idrico" class="content-section">
         <div class="map-wrapper">
-            <img src="mappe_bilancio_idrico.png" alt="Mappa Bilancio Idrico e Deficit Pressione Vapore VPD">
+            <img src="mappe_bilancio_idrico.png" alt="Mappa Bilancio Idrico e Deficit Pressione Vapore VPD" onerror="this.style.display='none'">
             <div class="map-info">
                 <h3>Bilancio Idrico (P - ET0) e Deficit di Pressione di Vapore (VPD)</h3>
                 <p>Mappa del deficit/surplus idrico (mm/giorno) combinata con il valore di <strong>VPD (kPa)</strong> per identificare situazioni di stress stomatico e blocco traspirativo della vite.</p>
@@ -331,7 +387,7 @@
     <!-- SEZIONE 6: AGRO-CLIMA -->
     <div id="clima" class="content-section">
         <div class="map-wrapper">
-            <img src="mappe_bioclimatiche_huglin_winkler_era5.png" alt="Mappe Bioclimatiche ERA5">
+            <img src="mappe_bioclimatiche_huglin_winkler_era5.png" alt="Mappe Bioclimatiche ERA5" onerror="this.style.display='none'">
             <div class="map-info">
                 <h3>Zonazione Agro-Climatica Viticola (ERA5 Historical)</h3>
                 <p>Indici bioclimatici storici di <strong>Huglin (HI)</strong> e <strong>Winkler (WI)</strong> per la viticoltura.</p>
@@ -345,236 +401,154 @@
 </div>
 
 <script>
-    // 1. Gestione Tab di Navigazione
     function openTab(evt, tabName) {
-        var i, tabcontent, tablinks;
-        tabcontent = document.getElementsByClassName("content-section");
-        for (i = 0; i < tabcontent.length; i++) {
+        const tabcontent = document.getElementsByClassName("content-section");
+        for (let i = 0; i < tabcontent.length; i++) {
             tabcontent[i].classList.remove("active");
         }
-        tablinks = document.getElementsByClassName("tab-btn");
-        for (i = 0; i < tablinks.length; i++) {
+        const tablinks = document.getElementsByClassName("tab-btn");
+        for (let i = 0; i < tablinks.length; i++) {
             tablinks[i].classList.remove("active");
         }
         document.getElementById(tabName).classList.add("active");
         evt.currentTarget.classList.add("active");
     }
 
-    // 2. Gestione Scorrimento Mappe Ensemble (Tab 1)
-    const mappeEnsemble = [
-        { src: 'mappa_ensemble_intervallo_24h.png', label: 'Accumulo 01 - 24 ore' },
-        { src: 'mappa_ensemble_intervallo_48h.png', label: 'Accumulo 25 - 48 ore' },
-        { src: 'mappa_ensemble_intervallo_72h.png', label: 'Accumulo 49 - 72 ore' }
-    ];
+    function buildSteps(prefix, titlePrefix, stepHours = 3, maxHours = 72) {
+        const items = [];
+        for (let h = 0; h <= maxHours; h += stepHours) {
+            const hh = String(h).padStart(3, '0');
+            const hhShort = String(h).padStart(2, '0');
+            items.push({
+                hour: h,
+                src: `${prefix}_${hh}h.png`,
+                jsonSrc: `minimi_consenso_${hh}h.json`,
+                shortLabel: `+${hhShort}h`,
+                label: `${titlePrefix} +${hhShort}h`
+            });
+        }
+        return items;
+    }
 
-    let indiceEnsemble = 0;
+    const galleries = {
+        ens: { items: buildSteps('mappa_ensemble_intervallo', 'Accumulo'), index: 0 },
+        det: { items: buildSteps('mappa_deterministico', 'Accumulo'), index: 0 },
+        neve: { items: buildSteps('mappa_neve_deterministico', 'Neve'), index: 0 },
+        minimi: { items: buildSteps('mappa_minimi_pressione', 'Pressione al suolo'), index: 0 }
+    };
 
-    function aggiornaMappaEnsemble() {
-        const imgElement = document.getElementById('img-ensemble');
-        const labelElement = document.getElementById('label-ensemble');
-        const dots = document.querySelectorAll('#ens .dot');
-
-        imgElement.style.opacity = '0.3';
-
-        setTimeout(() => {
-            const timestamp = new Date().getTime();
-            imgElement.src = mappeEnsemble[indiceEnsemble].src + '?v=' + timestamp;
-            labelElement.innerText = mappeEnsemble[indiceEnsemble].label;
-            imgElement.style.opacity = '1';
-        }, 150);
-
-        dots.forEach((dot, idx) => {
-            if (idx === indiceEnsemble) {
-                dot.classList.add('active');
-            } else {
-                dot.classList.remove('active');
+    async function aggiornaConsensoMinimi(item, bustCache) {
+        const box = document.getElementById('consensus-minimi');
+        if (!box) return;
+        const url = bustCache ? `${item.jsonSrc}?v=${Date.now()}` : item.jsonSrc;
+        try {
+            const resp = await fetch(url, { cache: 'no-store' });
+            if (!resp.ok) throw new Error('JSON non trovato');
+            const data = await resp.json();
+            const lows = Array.isArray(data.lows) ? data.lows : [];
+            const total = data.total_models || 3;
+            if (!lows.length) {
+                box.innerHTML = '<span class="consensus-chip">Nessun minimo consensuale rilevato</span>';
+                return;
             }
+            box.innerHTML = lows.map((low) => {
+                const modelsText = (low.models || []).join(' + ') || 'n/d';
+                return `<span class="consensus-chip"><strong>L ${Math.round(low.p)} hPa</strong> (${low.n_models}/${total}: ${modelsText}) · ${low.lat.toFixed(1)}°N, ${low.lon.toFixed(1)}°E</span>`;
+            }).join('');
+        } catch (_) {
+            box.innerHTML = `<span class="consensus-chip">Dettaglio modelli non disponibile (<code>${item.jsonSrc}</code>)</span>`;
+        }
+    }
+
+    function initGalleries() {
+        Object.keys(galleries).forEach((key) => {
+            const g = galleries[key];
+            const selectEl = document.getElementById(`select-${key}`);
+            const dotsEl = document.getElementById(`dots-${key}`);
+            const imgEl = document.getElementById(`img-${key}`);
+            const fallbackEl = document.getElementById(`fallback-${key}`);
+
+            selectEl.innerHTML = '';
+            dotsEl.innerHTML = '';
+
+            g.items.forEach((item, idx) => {
+                const opt = document.createElement('option');
+                opt.value = idx;
+                opt.textContent = item.shortLabel;
+                selectEl.appendChild(opt);
+
+                const dot = document.createElement('span');
+                dot.className = 'dot' + (idx === 0 ? ' active' : '');
+                dot.textContent = item.shortLabel;
+                dot.onclick = () => impostaMappa(key, idx);
+                dotsEl.appendChild(dot);
+            });
+
+            imgEl.onerror = () => {
+                imgEl.style.display = 'none';
+                fallbackEl.style.display = 'block';
+                fallbackEl.textContent = `File non trovato: ${g.items[g.index].src}`;
+            };
+
+            imgEl.onload = () => {
+                imgEl.style.display = 'inline-block';
+                fallbackEl.style.display = 'none';
+            };
+
+            aggiornaMappa(key, false);
         });
     }
 
-    function cambiaMappaEnsemble(direzione) {
-        indiceEnsemble += direzione;
+    function aggiornaMappa(key, bustCache = true) {
+        const g = galleries[key];
+        const item = g.items[g.index];
+        const imgEl = document.getElementById(`img-${key}`);
+        const labelEl = document.getElementById(`label-${key}`);
+        const selectEl = document.getElementById(`select-${key}`);
+        const dots = document.querySelectorAll(`#dots-${key} .dot`);
 
-        if (indiceEnsemble < 0) {
-            indiceEnsemble = mappeEnsemble.length - 1;
-        } else if (indiceEnsemble >= mappeEnsemble.length) {
-            indiceEnsemble = 0;
-        }
-
-        aggiornaMappaEnsemble();
-    }
-
-    function impostaMappaEnsemble(index) {
-        indiceEnsemble = index;
-        aggiornaMappaEnsemble();
-    }
-
-    // 3. Gestione Scorrimento Mappe Deterministico (Tab 2)
-    const mappeDeterministico = [
-        { src: 'mappa_deterministico_24h.png', label: 'Accumulo 01 - 24 ore' },
-        { src: 'mappa_deterministico_48h.png', label: 'Accumulo 25 - 48 ore' },
-        { src: 'mappa_deterministico_72h.png', label: 'Accumulo 49 - 72 ore' }
-    ];
-
-    let indiceDeterministico = 0;
-
-    function aggiornaMappaDeterministico() {
-        const imgElement = document.getElementById('img-deterministico');
-        const labelElement = document.getElementById('label-deterministico');
-        const dots = document.querySelectorAll('#det .dot');
-
-        imgElement.style.opacity = '0.3';
-
-        setTimeout(() => {
-            const timestamp = new Date().getTime();
-            imgElement.src = mappeDeterministico[indiceDeterministico].src + '?v=' + timestamp;
-            labelElement.innerText = mappeDeterministico[indiceDeterministico].label;
-            imgElement.style.opacity = '1';
-        }, 150);
+        labelEl.innerText = item.label;
+        selectEl.value = String(g.index);
 
         dots.forEach((dot, idx) => {
-            if (idx === indiceDeterministico) {
-                dot.classList.add('active');
-            } else {
-                dot.classList.remove('active');
-            }
+            dot.classList.toggle('active', idx === g.index);
         });
-    }
 
-    function cambiaMappaDeterministico(direzione) {
-        indiceDeterministico += direzione;
-
-        if (indiceDeterministico < 0) {
-            indiceDeterministico = mappeDeterministico.length - 1;
-        } else if (indiceDeterministico >= mappeDeterministico.length) {
-            indiceDeterministico = 0;
-        }
-
-        aggiornaMappaDeterministico();
-    }
-
-    function impostaMappaDeterministico(index) {
-        indiceDeterministico = index;
-        aggiornaMappaDeterministico();
-    }
-
-    // 3b. Gestione Scorrimento Mappe Neve Deterministico (Tab 2b)
-    const mappeNeve = [
-        { src: 'mappa_neve_deterministico_24h.png', label: 'Neve 01 - 24 ore' },
-        { src: 'mappa_neve_deterministico_48h.png', label: 'Neve 25 - 48 ore' },
-        { src: 'mappa_neve_deterministico_72h.png', label: 'Neve 49 - 72 ore' }
-    ];
-
-    let indiceNeve = 0;
-
-    function aggiornaMappaNeve() {
-        const imgElement = document.getElementById('img-neve');
-        const labelElement = document.getElementById('label-neve');
-        const dots = document.querySelectorAll('#neve .dot');
-
-        imgElement.style.opacity = '0.3';
-
+        const nextSrc = bustCache ? `${item.src}?v=${Date.now()}` : item.src;
+        imgEl.style.opacity = '0.35';
         setTimeout(() => {
-            const timestamp = new Date().getTime();
-            imgElement.src = mappeNeve[indiceNeve].src + '?v=' + timestamp;
-            labelElement.innerText = mappeNeve[indiceNeve].label;
-            imgElement.style.opacity = '1';
-        }, 150);
+            imgEl.src = nextSrc;
+            imgEl.style.opacity = '1';
+        }, 120);
 
-        dots.forEach((dot, idx) => {
-            if (idx === indiceNeve) {
-                dot.classList.add('active');
-            } else {
-                dot.classList.remove('active');
-            }
-        });
-    }
-
-    function cambiaMappaNeve(direzione) {
-        indiceNeve += direzione;
-
-        if (indiceNeve < 0) {
-            indiceNeve = mappeNeve.length - 1;
-        } else if (indiceNeve >= mappeNeve.length) {
-            indiceNeve = 0;
+        if (key === 'minimi') {
+            aggiornaConsensoMinimi(item, bustCache);
         }
-
-        aggiornaMappaNeve();
     }
 
-    function impostaMappaNeve(index) {
-        indiceNeve = index;
-        aggiornaMappaNeve();
+    function cambiaMappa(key, direzione) {
+        const g = galleries[key];
+        g.index = (g.index + direzione + g.items.length) % g.items.length;
+        aggiornaMappa(key, true);
     }
 
-    // 3c. Gestione Scorrimento Mappe Minimi Depressionari (Tab 2c)
-    const mappeMinimi = [
-        { src: 'mappa_minimi_pressione_24h.png', label: 'Pressione al suolo +24h' },
-        { src: 'mappa_minimi_pressione_48h.png', label: 'Pressione al suolo +48h' },
-        { src: 'mappa_minimi_pressione_72h.png', label: 'Pressione al suolo +72h' }
-    ];
-
-    let indiceMinimi = 0;
-
-    function aggiornaMappaMinimi() {
-        const imgElement = document.getElementById('img-minimi');
-        const labelElement = document.getElementById('label-minimi');
-        const dots = document.querySelectorAll('#minimi .dot');
-
-        imgElement.style.opacity = '0.3';
-
-        setTimeout(() => {
-            const timestamp = new Date().getTime();
-            imgElement.src = mappeMinimi[indiceMinimi].src + '?v=' + timestamp;
-            labelElement.innerText = mappeMinimi[indiceMinimi].label;
-            imgElement.style.opacity = '1';
-        }, 150);
-
-        dots.forEach((dot, idx) => {
-            if (idx === indiceMinimi) {
-                dot.classList.add('active');
-            } else {
-                dot.classList.remove('active');
-            }
-        });
+    function impostaMappa(key, index) {
+        const g = galleries[key];
+        g.index = Math.max(0, Math.min(g.items.length - 1, index));
+        aggiornaMappa(key, true);
     }
 
-    function cambiaMappaMinimi(direzione) {
-        indiceMinimi += direzione;
-
-        if (indiceMinimi < 0) {
-            indiceMinimi = mappeMinimi.length - 1;
-        } else if (indiceMinimi >= mappeMinimi.length) {
-            indiceMinimi = 0;
-        }
-
-        aggiornaMappaMinimi();
-    }
-
-    function impostaMappaMinimi(index) {
-        indiceMinimi = index;
-        aggiornaMappaMinimi();
-    }
-
-    // Navigazione da tastiera generica basata sulla Tab attiva
     document.addEventListener('keydown', function(e) {
         const activeTab = document.querySelector('.content-section.active');
-        if (activeTab) {
-            if (activeTab.id === 'ens') {
-                if (e.key === "ArrowLeft") cambiaMappaEnsemble(-1);
-                if (e.key === "ArrowRight") cambiaMappaEnsemble(1);
-            } else if (activeTab.id === 'det') {
-                if (e.key === "ArrowLeft") cambiaMappaDeterministico(-1);
-                if (e.key === "ArrowRight") cambiaMappaDeterministico(1);
-            } else if (activeTab.id === 'neve') {
-                if (e.key === "ArrowLeft") cambiaMappaNeve(-1);
-                if (e.key === "ArrowRight") cambiaMappaNeve(1);
-            } else if (activeTab.id === 'minimi') {
-                if (e.key === "ArrowLeft") cambiaMappaMinimi(-1);
-                if (e.key === "ArrowRight") cambiaMappaMinimi(1);
-            }
-        }
+        if (!activeTab) return;
+        const key = activeTab.id;
+        if (!galleries[key]) return;
+
+        if (e.key === "ArrowLeft") cambiaMappa(key, -1);
+        if (e.key === "ArrowRight") cambiaMappa(key, 1);
     });
+
+    initGalleries();
 </script>
 
 </body>
