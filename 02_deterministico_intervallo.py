@@ -2,6 +2,8 @@ from datetime import datetime
 import gzip
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import urllib.request
 import warnings
@@ -120,6 +122,62 @@ def fetch_herbie_with_fallback(model, product, fxx, search, fallback_hours=(0, 1
     raise RuntimeError(f"Nessun run disponibile per {model}/{product} (+{fxx}h): {last_err}")
 
 
+def _download_bytes_with_fallbacks(urls, timeout=30):
+    last_err = None
+    headers = {"User-Agent": "Mozilla/5.0 (GitHubActions; ICON-EU-Grid-Fetcher)"}
+    for url in urls:
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except Exception as e:
+            last_err = e
+            if shutil.which("curl"):
+                try:
+                    res = subprocess.run(
+                        ["curl", "-fsSL", "--max-time", str(timeout), "-A", headers["User-Agent"], url],
+                        capture_output=True,
+                        check=True,
+                    )
+                    return res.stdout
+                except Exception as ce:
+                    last_err = ce
+            continue
+    raise RuntimeError(f"Download fallito ({last_err})")
+
+
+def _download_file_with_fallbacks(url, dst_path, timeout=60):
+    candidates = [url]
+    if url.startswith("https://"):
+        candidates.append("http://" + url[len("https://"):])
+
+    last_err = None
+    headers = {"User-Agent": "Mozilla/5.0 (GitHubActions; ICON-EU-Grid-Fetcher)"}
+    for cand in candidates:
+        req = urllib.request.Request(cand, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp, open(dst_path, "wb") as out:
+                while True:
+                    chunk = resp.read(1024 * 256)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            return
+        except Exception as e:
+            last_err = e
+            if shutil.which("curl"):
+                try:
+                    subprocess.run(
+                        ["curl", "-fsSL", "--max-time", str(timeout), "-A", headers["User-Agent"], "-o", dst_path, cand],
+                        check=True,
+                    )
+                    return
+                except Exception as ce:
+                    last_err = ce
+            continue
+    raise RuntimeError(f"Download griglia fallito ({last_err})")
+
+
 def resolve_icon_v1_run_dir(dt_utc):
     candidates = [
         dt_utc.strftime('%Y-%m-%dT%H%%3A00'),
@@ -133,8 +191,7 @@ def resolve_icon_v1_run_dir(dt_utc):
         except Exception:
             continue
 
-    with urllib.request.urlopen(f"{BASE_ICON_V1_URL}/", timeout=20) as resp:
-        html = resp.read().decode('utf-8', errors='ignore')
+    html = _download_bytes_with_fallbacks([f"{BASE_ICON_V1_URL}/"], timeout=20).decode('utf-8', errors='ignore')
     dirs = sorted(set(re.findall(r'href="([^"/]+/)"', html)))
     dirs = [d.rstrip('/') for d in dirs if d.startswith('20')]
     if not dirs:
@@ -145,8 +202,7 @@ def resolve_icon_v1_run_dir(dt_utc):
 def find_icon_v1_file_url(run_dir, fxx):
     step_token = f"PT{fxx:03d}H"
     s_url = f"{BASE_ICON_V1_URL}/{run_dir}/s/"
-    with urllib.request.urlopen(s_url, timeout=20) as resp:
-        html = resp.read().decode('utf-8', errors='ignore')
+    html = _download_bytes_with_fallbacks([s_url], timeout=20).decode('utf-8', errors='ignore')
     files = sorted(set(re.findall(r'href="([^"]+\.grib2(?:\.bz2)?)"', html)))
     matches = [f for f in files if step_token in f]
     if not matches:
@@ -197,20 +253,11 @@ def _decompress_if_needed(src_path, dst_nc_path):
 
 def discover_icon_grid_url_from_xml(uuid_val="", grid_used=None):
     """Cerca l'URL del file NetCDF di griglia ICON-EU in dwd_grids.xml."""
-    xml_bytes = None
-    last_err = None
-    for xml_url in DWD_GRIDS_XML_URLS:
-        try:
-            with urllib.request.urlopen(xml_url, timeout=15) as resp:
-                xml_bytes = resp.read()
-            break
-        except Exception as e:
-            last_err = e
-            continue
-
-    if xml_bytes is None:
+    try:
+        xml_bytes = _download_bytes_with_fallbacks(DWD_GRIDS_XML_URLS, timeout=20)
+    except Exception as e:
         raise RuntimeError(
-            f"Impossibile raggiungere dwd_grids.xml ({last_err}). "
+            f"Impossibile raggiungere dwd_grids.xml ({e}). "
             "Imposta ICON_EU_GRID_PATH o ICON_EU_GRID_URL (o ripristina .cache via actions/cache)."
         )
 
@@ -273,7 +320,7 @@ def ensure_icon_grid_nc(uuid_val="", grid_used=None):
     tmp_dl = os.path.join(tempfile.gettempdir(), f"icon_grid_dl_{suffix}")
     tmp_nc = target_nc + ".tmp"
     try:
-        urllib.request.urlretrieve(grid_url, tmp_dl)
+        _download_file_with_fallbacks(grid_url, tmp_dl, timeout=90)
         _decompress_if_needed(tmp_dl, tmp_nc)
         os.makedirs(os.path.dirname(target_nc) or ".", exist_ok=True)
         os.replace(tmp_nc, target_nc)
@@ -410,7 +457,7 @@ def fetch_models(fxx):
     try:
         run_dir = resolve_icon_v1_run_dir(run_date_dt)
         icon_url = find_icon_v1_file_url(run_dir, fxx)
-        urllib.request.urlretrieve(icon_url, tmp_grib)
+        _download_file_with_fallbacks(icon_url, tmp_grib, timeout=60)
         data['ICON'] = remap_icon_grib_to_italy(tmp_grib)
         print(f"  ✅ ICON-EU v1 (+{fxx}h) caricato da {run_dir}")
     except Exception as e:
