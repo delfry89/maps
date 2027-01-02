@@ -61,6 +61,7 @@ jobs:
           python 04_bioclimatologia_era5.py
           python 05_rischio_fitosanitario.py
           python 06_bilancio_idrico.py
+          python 07_minimi_pressione.py
 
       - name: Commit and push updated maps
         run: |
