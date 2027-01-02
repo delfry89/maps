@@ -1,9 +1,11 @@
 from datetime import datetime
+import gzip
 import os
 import re
 import tempfile
 import urllib.request
 import warnings
+import xml.etree.ElementTree as ET
 
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
@@ -27,20 +29,17 @@ peso_ECMWF = 0.50
 peso_GFS = 0.25
 peso_ICON = 0.25
 
-# Definiamo i 3 intervalli target a 24h, 48h e 72h
 intervalli = [
     {'target': 24, 'filename': 'mappa_deterministico_24h.png', 'label': '01 - 24 ore'},
     {'target': 48, 'filename': 'mappa_deterministico_48h.png', 'label': '25 - 48 ore'},
     {'target': 72, 'filename': 'mappa_deterministico_72h.png', 'label': '49 - 72 ore'}
 ]
 
-finestra_ore = 24  # Ampiezza intervallo in ore
+finestra_ore = 24
 
-# Run automatico 00:00 UTC di oggi
 run_date_dt = pd.Timestamp.now(tz='UTC').floor('D')
 run_date = run_date_dt.strftime('%Y-%m-%d 00:00')
 
-# Dominio Italia
 lon_min, lon_max = 6.0, 19.0
 lat_min, lat_max = 35.5, 47.5
 
@@ -49,11 +48,13 @@ grid_lat = np.linspace(lat_min, lat_max, 350)
 TARGET_SHAPE = (len(grid_lat), len(grid_lon))
 
 BASE_ICON_V1_URL = "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/TOT_PREC/r"
+DWD_GRIDS_XML_URL = "https://icon-downloads.mpimet.mpg.de/dwd_grids.xml"
 
-# Griglia ICON-EU (NetCDF con clon/clat in radianti, oppure cache .npz)
-ICON_GRID_PATH = os.environ.get("ICON_EU_GRID_PATH", ".cache/icon_eu_grid.nc")
-ICON_GRID_CACHE_NPZ = os.path.join(tempfile.gettempdir(), "icon_eu_italy_grid_cache.npz")
-_ICON_GRID_MEM = None
+ICON_GRID_DIR = os.environ.get("ICON_EU_GRID_DIR", ".cache")
+ICON_GRID_PATH_OVERRIDE = os.environ.get("ICON_EU_GRID_PATH", "").strip()
+ICON_GRID_URL_OVERRIDE = os.environ.get("ICON_EU_GRID_URL", "").strip()
+
+_ICON_GRID_MEM = {}
 
 
 # =========================================================
@@ -100,7 +101,6 @@ def reduce_extra_dims(da):
 
 
 def fetch_herbie_with_fallback(model, product, fxx, search, fallback_hours=(0, 12, 24)):
-    """Prova il run corrente e, se assente/senza indice, ripiega sui run precedenti."""
     last_err = None
     for hours_back in fallback_hours:
         dt = run_date_dt - pd.Timedelta(hours=hours_back)
@@ -151,40 +151,155 @@ def find_icon_v1_file_url(run_dir, fxx):
     return s_url + matches[0]
 
 
+def inspect_icon_grib_meta_and_values(grib_path):
+    """Estrae UUID, numberOfGridUsed e valori dal GRIB2 senza chiedere latitudes/longitudes."""
+    uuid_val = ""
+    grid_used = None
+    with open(grib_path, "rb") as f:
+        msgid = eccodes.codes_grib_new_from_file(f)
+        if msgid is None:
+            raise ValueError("Messaggio GRIB2 ICON vuoto.")
+        try:
+            for key in ("uuidOfHGrid", "gridDescriptionSectionUuid"):
+                try:
+                    u = str(eccodes.codes_get_string(msgid, key)).strip()
+                    if u and u.lower() != "unknown":
+                        uuid_val = u.lower()
+                        break
+                except Exception:
+                    continue
+            try:
+                grid_used = int(eccodes.codes_get(msgid, "numberOfGridUsed"))
+            except Exception:
+                grid_used = None
+            values = np.asarray(eccodes.codes_get_values(msgid), dtype=float).ravel()
+        finally:
+            eccodes.codes_release(msgid)
+    return uuid_val, grid_used, values
+
+
+def _decompress_if_needed(src_path, dst_nc_path):
+    with open(src_path, "rb") as f:
+        magic = f.read(4)
+    if magic.startswith(b"BZh"):
+        import bz2
+        with bz2.open(src_path, "rb") as f_in, open(dst_nc_path, "wb") as f_out:
+            f_out.write(f_in.read())
+    elif magic.startswith(b"\x1f\x8b"):
+        with gzip.open(src_path, "rb") as f_in, open(dst_nc_path, "wb") as f_out:
+            f_out.write(f_in.read())
+    else:
+        os.replace(src_path, dst_nc_path)
+
+
+def discover_icon_grid_url_from_xml(uuid_val="", grid_used=None):
+    """Cerca l'URL del file NetCDF di griglia ICON-EU in dwd_grids.xml."""
+    with urllib.request.urlopen(DWD_GRIDS_XML_URL, timeout=30) as resp:
+        xml_bytes = resp.read()
+    root = ET.fromstring(xml_bytes)
+
+    candidates = []
+    for elem in root.iter():
+        blob = " ".join(
+            [elem.text or ""] + [f"{k}={v}" for k, v in elem.attrib.items()]
+        )
+        urls = re.findall(r'https?://\S+\.nc(?:\.(?:bz2|gz))?', blob)
+        if not urls and elem.text:
+            m = re.search(r'(\S+\.nc(?:\.(?:bz2|gz))?)', elem.text.strip())
+            if m:
+                raw = m.group(1)
+                urls = [raw if raw.startswith("http") else f"https://icon-downloads.mpimet.mpg.de/{raw.lstrip('/')}"]
+
+        # Cerca anche tag figli <file>, <url>, <uri>
+        for child in elem:
+            tag = child.tag.split("}")[-1].lower()
+            if tag in ("file", "url", "uri", "grid_file", "filename") and child.text:
+                raw = child.text.strip()
+                if ".nc" in raw:
+                    urls.append(raw if raw.startswith("http") else f"https://icon-downloads.mpimet.mpg.de/{raw.lstrip('/')}")
+
+        if not urls:
+            continue
+
+        # Risali al blocco parent/testo per score
+        score = 0
+        blob_low = blob.lower()
+        if uuid_val and uuid_val in blob_low:
+            score += 100
+        if grid_used is not None and re.search(rf'\b{int(grid_used)}\b', blob_low):
+            score += 20
+        if "eu" in blob_low or "europe" in blob_low:
+            score += 10
+        for u in urls:
+            candidates.append((score, u))
+
+    if not candidates:
+        raise RuntimeError("Nessun URL di griglia .nc trovato in dwd_grids.xml.")
+
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    best_score, best_url = candidates[0]
+    if best_score < 20:
+        print(f"  ⚠️ Match incerto in dwd_grids.xml (score={best_score}): {best_url}")
+    return best_url
+
+
+def ensure_icon_grid_nc(uuid_val="", grid_used=None):
+    os.makedirs(ICON_GRID_DIR, exist_ok=True)
+    suffix = uuid_val[:12] if uuid_val else (str(grid_used) if grid_used is not None else "default")
+    target_nc = ICON_GRID_PATH_OVERRIDE or os.path.join(ICON_GRID_DIR, f"icon_eu_grid_{suffix}.nc")
+
+    if os.path.exists(target_nc):
+        return target_nc
+
+    grid_url = ICON_GRID_URL_OVERRIDE or discover_icon_grid_url_from_xml(uuid_val=uuid_val, grid_used=grid_used)
+    print(f"  ⬇️ Download griglia ICON-EU da: {grid_url}")
+
+    tmp_dl = os.path.join(tempfile.gettempdir(), f"icon_grid_dl_{suffix}")
+    tmp_nc = target_nc + ".tmp"
+    try:
+        urllib.request.urlretrieve(grid_url, tmp_dl)
+        _decompress_if_needed(tmp_dl, tmp_nc)
+        os.makedirs(os.path.dirname(target_nc) or ".", exist_ok=True)
+        os.replace(tmp_nc, target_nc)
+        return target_nc
+    finally:
+        for p in (tmp_dl, tmp_nc):
+            if os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+
 def _rad_to_deg_lon(lon_rad):
     deg = np.degrees(np.asarray(lon_rad, dtype=float))
     return ((deg + 180.0) % 360.0) - 180.0
 
 
-def load_icon_grid_coords():
-    """Carica clon/clat (radianti -> gradi) da NetCDF o cache .npz e prepara la maschera Italia."""
-    global _ICON_GRID_MEM
-    if _ICON_GRID_MEM is not None:
-        return _ICON_GRID_MEM
+def load_icon_grid_coords(uuid_val="", grid_used=None):
+    cache_key = uuid_val or str(grid_used) or "default"
+    if cache_key in _ICON_GRID_MEM:
+        return _ICON_GRID_MEM[cache_key]
 
     pad = 0.6
+    cache_npz = os.path.join(tempfile.gettempdir(), f"icon_eu_italy_grid_{cache_key[:12]}.npz")
 
-    if os.path.exists(ICON_GRID_CACHE_NPZ):
-        cached = np.load(ICON_GRID_CACHE_NPZ)
-        _ICON_GRID_MEM = (
-            int(cached["total_cells"]),
-            cached["mask_idx"],
-            cached["sub_lons"],
-            cached["sub_lats"],
-        )
-        return _ICON_GRID_MEM
+    if os.path.exists(cache_npz):
+        cached = np.load(cache_npz)
+        res = (int(cached["total_cells"]), cached["mask_idx"], cached["sub_lons"], cached["sub_lats"])
+        _ICON_GRID_MEM[cache_key] = res
+        return res
 
-    if not os.path.exists(ICON_GRID_PATH):
-        raise FileNotFoundError(
-            f"Griglia ICON-EU non trovata in '{ICON_GRID_PATH}'. "
-            "Salva il file .nc di griglia ICON-EU (con clon/clat) o imposta ICON_EU_GRID_PATH."
-        )
+    nc_path = ensure_icon_grid_nc(uuid_val=uuid_val, grid_used=grid_used)
+    with xr.open_dataset(nc_path) as ds_grid:
+        nc_uuid = str(ds_grid.attrs.get("uuidOfHGrid", "")).strip().lower()
+        if uuid_val and nc_uuid and nc_uuid != uuid_val:
+            print(f"  ⚠️ UUID griglia ICON diverso (GRIB={uuid_val} vs NC={nc_uuid})")
 
-    with xr.open_dataset(ICON_GRID_PATH) as ds_grid:
         lon_name = next((k for k in ("clon", "lon", "longitude") if k in ds_grid.variables), None)
         lat_name = next((k for k in ("clat", "lat", "latitude") if k in ds_grid.variables), None)
         if not lon_name or not lat_name:
-            raise KeyError(f"Variabili clon/clat non trovate in {ICON_GRID_PATH}: {list(ds_grid.variables)}")
+            raise KeyError(f"Variabili clon/clat non trovate in {nc_path}: {list(ds_grid.variables)}")
 
         all_lons = _rad_to_deg_lon(ds_grid[lon_name].values).ravel()
         all_lats = np.degrees(np.asarray(ds_grid[lat_name].values, dtype=float)).ravel()
@@ -200,33 +315,20 @@ def load_icon_grid_coords():
     sub_lats = all_lats[mask_idx]
 
     np.savez_compressed(
-        ICON_GRID_CACHE_NPZ,
+        cache_npz,
         total_cells=np.array(total_cells, dtype=np.int64),
         mask_idx=mask_idx,
         sub_lons=sub_lons,
         sub_lats=sub_lats,
     )
-    _ICON_GRID_MEM = (total_cells, mask_idx, sub_lons, sub_lats)
-    return _ICON_GRID_MEM
-
-
-def read_icon_grib_values_only(grib_path):
-    """Legge solo i valori del campo GRIB2 senza richiedere latitudes/longitudes a eccodes."""
-    with open(grib_path, "rb") as f:
-        msgid = eccodes.codes_grib_new_from_file(f)
-        if msgid is None:
-            raise ValueError("Messaggio GRIB2 ICON vuoto.")
-        try:
-            values = np.asarray(eccodes.codes_get_values(msgid), dtype=float).ravel()
-        finally:
-            eccodes.codes_release(msgid)
-    return values
+    res = (total_cells, mask_idx, sub_lons, sub_lats)
+    _ICON_GRID_MEM[cache_key] = res
+    return res
 
 
 def remap_icon_grib_to_italy(grib_path):
-    """Rimappa un GRIB2 ICON-EU su griglia non strutturata usando la griglia NetCDF clon/clat."""
-    total_cells, mask_idx, sub_lons, sub_lats = load_icon_grid_coords()
-    values = read_icon_grib_values_only(grib_path)
+    uuid_val, grid_used, values = inspect_icon_grib_meta_and_values(grib_path)
+    total_cells, mask_idx, sub_lons, sub_lats = load_icon_grid_coords(uuid_val=uuid_val, grid_used=grid_used)
 
     if values.shape[0] == mask_idx.shape[0]:
         sub_vals = np.clip(values, 0.0, None)
@@ -263,7 +365,7 @@ def remap_icon_grib_to_italy(grib_path):
 def fetch_models(fxx):
     data = {}
 
-    # 1. ECMWF IFS (con fallback su run precedenti se 00z non è ancora pronto)
+    # 1. ECMWF IFS
     try:
         ds_ecm, used_run, back_h = fetch_herbie_with_fallback('ifs', 'oper', fxx, 'tp')
         tp_ecm = reduce_extra_dims(standardize_coords(get_precip_var(ds_ecm)))
@@ -276,7 +378,7 @@ def fetch_models(fxx):
     except Exception as e:
         print(f"  ⚠️ Errore ECMWF (+{fxx}h): {e}")
 
-    # 2. GFS (con fallback leggero per coerenza se serve)
+    # 2. GFS
     try:
         ds_gfs, used_run, back_h = fetch_herbie_with_fallback('gfs', 'pgrb2.0p25', fxx, 'APCP', fallback_hours=(0, 6, 12))
         tp_gfs = reduce_extra_dims(standardize_coords(get_precip_var(ds_gfs)))
@@ -287,7 +389,7 @@ def fetch_models(fxx):
     except Exception as e:
         print(f"  ⚠️ Errore GFS (+{fxx}h): {e}")
 
-    # 3. ICON-EU su DWD OpenData v1 (con risoluzione dinamica del nome file e IDW su griglia)
+    # 3. ICON-EU su DWD OpenData v1
     tmp_grib = os.path.join(tempfile.gettempdir(), f"icon_v1_{fxx}h.grib2")
     try:
         run_dir = resolve_icon_v1_run_dir(run_date_dt)
@@ -307,7 +409,6 @@ def fetch_models(fxx):
     return data
 
 
-# Cache per evitare di riscaricare le stesse scadenze
 data_cache = {}
 
 
