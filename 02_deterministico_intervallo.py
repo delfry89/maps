@@ -48,7 +48,10 @@ grid_lat = np.linspace(lat_min, lat_max, 350)
 TARGET_SHAPE = (len(grid_lat), len(grid_lon))
 
 BASE_ICON_V1_URL = "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/TOT_PREC/r"
-DWD_GRIDS_XML_URL = "https://icon-downloads.mpimet.mpg.de/dwd_grids.xml"
+DWD_GRIDS_XML_URLS = [
+    "https://icon-downloads.mpimet.mpg.de/dwd_grids.xml",
+    "http://icon-downloads.mpimet.mpg.de/dwd_grids.xml",
+]
 
 ICON_GRID_DIR = os.environ.get("ICON_EU_GRID_DIR", ".cache")
 ICON_GRID_PATH_OVERRIDE = os.environ.get("ICON_EU_GRID_PATH", "").strip()
@@ -194,8 +197,23 @@ def _decompress_if_needed(src_path, dst_nc_path):
 
 def discover_icon_grid_url_from_xml(uuid_val="", grid_used=None):
     """Cerca l'URL del file NetCDF di griglia ICON-EU in dwd_grids.xml."""
-    with urllib.request.urlopen(DWD_GRIDS_XML_URL, timeout=30) as resp:
-        xml_bytes = resp.read()
+    xml_bytes = None
+    last_err = None
+    for xml_url in DWD_GRIDS_XML_URLS:
+        try:
+            with urllib.request.urlopen(xml_url, timeout=15) as resp:
+                xml_bytes = resp.read()
+            break
+        except Exception as e:
+            last_err = e
+            continue
+
+    if xml_bytes is None:
+        raise RuntimeError(
+            f"Impossibile raggiungere dwd_grids.xml ({last_err}). "
+            "Imposta ICON_EU_GRID_PATH o ICON_EU_GRID_URL (o ripristina .cache via actions/cache)."
+        )
+
     root = ET.fromstring(xml_bytes)
 
     candidates = []
@@ -210,7 +228,6 @@ def discover_icon_grid_url_from_xml(uuid_val="", grid_used=None):
                 raw = m.group(1)
                 urls = [raw if raw.startswith("http") else f"https://icon-downloads.mpimet.mpg.de/{raw.lstrip('/')}"]
 
-        # Cerca anche tag figli <file>, <url>, <uri>
         for child in elem:
             tag = child.tag.split("}")[-1].lower()
             if tag in ("file", "url", "uri", "grid_file", "filename") and child.text:
@@ -221,7 +238,6 @@ def discover_icon_grid_url_from_xml(uuid_val="", grid_used=None):
         if not urls:
             continue
 
-        # Risali al blocco parent/testo per score
         score = 0
         blob_low = blob.lower()
         if uuid_val and uuid_val in blob_low:
